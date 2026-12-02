@@ -12,6 +12,7 @@ import {
   generateResumeAction,
   getPerfilAction,
   listProcesosForPerfilesAction,
+  saveConsentAction,
   saveEntityTemplateAction,
   searchProfessionalsAction,
 } from "./actions";
@@ -49,6 +50,7 @@ export function ResumeBuilder({
   const [format, setFormat] = useState<ResumeFormat>("corporativo");
   const [selection, setSelection] = useState<ResumeSelection>(emptySelection());
   const [isPending, startTransition] = useTransition();
+  const [autorizarPresentacion, setAutorizarPresentacion] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -56,6 +58,7 @@ export function ResumeBuilder({
     if (initialProfessionalId) {
       getPerfilAction(initialProfessionalId).then((loaded) => {
         setRecord(loaded);
+        setAutorizarPresentacion(loaded.consent?.present === true);
         setProposedRole(loaded.professional.primaryProfile || loaded.professional.profession);
         setSelection(selectionFrom(loaded));
       });
@@ -116,6 +119,7 @@ export function ResumeBuilder({
                         onClick={() => {
                           getPerfilAction(item.id).then((loaded) => {
                             setRecord(loaded);
+                            setAutorizarPresentacion(loaded.consent?.present === true);
                             setProposedRole(loaded.professional.primaryProfile || loaded.professional.profession);
                             setSelection(selectionFrom(loaded));
                           });
@@ -245,10 +249,23 @@ export function ResumeBuilder({
               />
             )}
             {step >= 6 && (
-              <p className="text-sm">
-                Revise la vista previa a la derecha. Generar crea un DOCX real, lo guarda en Storage y deja una versión
-                inmutable en el historial.
-              </p>
+              <div className="space-y-3">
+                <p className="text-sm">
+                  Revise la vista previa a la derecha. Generar crea un DOCX real, lo guarda en Storage y deja una versión
+                  inmutable en el historial.
+                </p>
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={autorizarPresentacion}
+                    onChange={(event) => setAutorizarPresentacion(event.target.checked)}
+                  />
+                  <span>
+                    Autorizo presentar esta hoja de vida en la propuesta (Ley 1581). Sin esta autorización no se genera el documento.
+                  </span>
+                </label>
+              </div>
             )}
           </div>
 
@@ -268,11 +285,14 @@ export function ResumeBuilder({
             </ItcButton>
           ) : (
             <ItcButton
-              disabled={isPending || !record || !proposedRole.trim()}
+              disabled={isPending || !record || !proposedRole.trim() || !autorizarPresentacion}
               onClick={() => {
                 if (!record) return;
                 startTransition(async () => {
                   try {
+                    if (!record.consent?.present) {
+                      await saveConsentAction(record.professional.id, { present: true, store: true });
+                    }
                     const resume = await generateResumeAction({
                       professionalId: record.professional.id,
                       proposedRoleName: proposedRole,

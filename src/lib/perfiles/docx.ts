@@ -61,7 +61,8 @@ export function zipFiles(files: { name: string; data: Buffer }[]): Buffer {
 }
 
 function xmlEscape(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const clean = value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
+  return clean.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function run(text: string, opts?: { bold?: boolean; size?: number; color?: string; font?: string }): string {
@@ -90,24 +91,22 @@ function table(headers: string[], rows: string[][]): string {
   if (!rows.length) {
     return paragraph("Sin registros seleccionados.", { size: 20, color: "667085" });
   }
-  const headerRow = `<w:tr>${headers
-    .map(
-      (h) =>
-        `<w:tc><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="1B3A5F"/><w:tcW w:w="2400" w:type="dxa"/></w:tcPr><w:p>${run(h, { bold: true, size: 18, color: "FFFFFF" })}</w:p></w:tc>`,
-    )
-    .join("")}</w:tr>`;
-  const body = rows
-    .map(
-      (row) =>
-        `<w:tr>${row
-          .map(
-            (cell) =>
-              `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr><w:p>${run(cell || "—", { size: 18, color: "1B3A5F" })}</w:p></w:tc>`,
-          )
-          .join("")}</w:tr>`,
-    )
-    .join("");
-  return `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="single" w:sz="4" w:color="D0D5DD"/><w:left w:val="single" w:sz="4" w:color="D0D5DD"/><w:bottom w:val="single" w:sz="4" w:color="D0D5DD"/><w:right w:val="single" w:sz="4" w:color="D0D5DD"/><w:insideH w:val="single" w:sz="4" w:color="D0D5DD"/><w:insideV w:val="single" w:sz="4" w:color="D0D5DD"/></w:tblBorders></w:tblPr>${headerRow}${body}</w:tbl>`;
+  const columns = Math.max(headers.length, ...rows.map((row) => row.length));
+  const columnWidth = Math.max(800, Math.floor(9638 / columns));
+  const grid = `<w:tblGrid>${Array.from({ length: columns }, () => `<w:gridCol w:w="${columnWidth}"/>`).join("")}</w:tblGrid>`;
+  const cell = (text: string, header: boolean) => {
+    const shade = header ? `<w:shd w:val="clear" w:color="auto" w:fill="1B3A5F"/>` : "";
+    const content = run(text || "—", {
+      bold: header,
+      size: 18,
+      color: header ? "FFFFFF" : "1B3A5F",
+    });
+    return `<w:tc><w:tcPr>${shade}<w:tcW w:w="${columnWidth}" w:type="dxa"/></w:tcPr><w:p>${content}</w:p></w:tc>`;
+  };
+  const pad = (row: string[]) => Array.from({ length: columns }, (_, index) => row[index] ?? "");
+  const headerRow = `<w:tr>${pad(headers).map((value) => cell(value, true)).join("")}</w:tr>`;
+  const body = rows.map((row) => `<w:tr>${pad(row).map((value) => cell(value, false)).join("")}</w:tr>`).join("");
+  return `<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="single" w:sz="4" w:color="D0D5DD"/><w:left w:val="single" w:sz="4" w:color="D0D5DD"/><w:bottom w:val="single" w:sz="4" w:color="D0D5DD"/><w:right w:val="single" w:sz="4" w:color="D0D5DD"/><w:insideH w:val="single" w:sz="4" w:color="D0D5DD"/><w:insideV w:val="single" w:sz="4" w:color="D0D5DD"/></w:tblBorders></w:tblPr>${grid}${headerRow}${body}</w:tbl>`;
 }
 
 export function hashBuffer(data: Buffer): string {
@@ -219,10 +218,13 @@ export function buildResumeDocx(input: ResumeDocxInput): Buffer {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>`;
+  const documentRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>`;
   return zipFiles([
     { name: "[Content_Types].xml", data: Buffer.from(contentTypes) },
     { name: "_rels/.rels", data: Buffer.from(rels) },
     { name: "word/document.xml", data: Buffer.from(document) },
+    { name: "word/_rels/document.xml.rels", data: Buffer.from(documentRels) },
   ]);
 }
 
