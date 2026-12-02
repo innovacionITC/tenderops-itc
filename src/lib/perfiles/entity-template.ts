@@ -15,25 +15,39 @@ function readUInt16LE(buf: Buffer, offset: number): number {
 }
 
 export function unzip(buffer: Buffer): ZipEntry[] {
-  const entries: ZipEntry[] = [];
-  let offset = 0;
-  while (offset + 30 <= buffer.length && readUInt32LE(buffer, offset) === 0x04034b50) {
-    const method = readUInt16LE(buffer, offset + 8);
-    const compressedSize = readUInt32LE(buffer, offset + 18);
-    const uncompressedSize = readUInt32LE(buffer, offset + 22);
-    const nameLen = readUInt16LE(buffer, offset + 26);
-    const extraLen = readUInt16LE(buffer, offset + 28);
-    const name = buffer.subarray(offset + 30, offset + 30 + nameLen).toString();
-    const start = offset + 30 + nameLen + extraLen;
-    const compressed = buffer.subarray(start, start + compressedSize);
-    const data = method === 8 ? inflateRawSync(compressed) : Buffer.from(compressed);
-    if (data.length !== uncompressedSize && uncompressedSize > 0) {
-      // Some writers omit sizes in the local header; keep inflated bytes.
+  let eocd = -1;
+  const scanFrom = Math.max(0, buffer.length - 22 - 0xffff);
+  for (let index = buffer.length - 22; index >= scanFrom; index -= 1) {
+    if (readUInt32LE(buffer, index) === 0x06054b50) {
+      eocd = index;
+      break;
     }
-    entries.push({ name, data });
-    offset = start + compressedSize;
   }
-  return entries.filter((entry) => !entry.name.endsWith("/"));
+  if (eocd < 0) return [];
+
+  const count = readUInt16LE(buffer, eocd + 10);
+  let offset = readUInt32LE(buffer, eocd + 16);
+  const entries: ZipEntry[] = [];
+  for (let index = 0; index < count; index += 1) {
+    if (offset + 46 > buffer.length || readUInt32LE(buffer, offset) !== 0x02014b50) break;
+    const method = readUInt16LE(buffer, offset + 10);
+    const compressedSize = readUInt32LE(buffer, offset + 20);
+    const nameLen = readUInt16LE(buffer, offset + 28);
+    const extraLen = readUInt16LE(buffer, offset + 30);
+    const commentLen = readUInt16LE(buffer, offset + 32);
+    const localOffset = readUInt32LE(buffer, offset + 42);
+    const name = buffer.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
+    if (localOffset + 30 <= buffer.length && readUInt32LE(buffer, localOffset) === 0x04034b50) {
+      const localNameLen = readUInt16LE(buffer, localOffset + 26);
+      const localExtraLen = readUInt16LE(buffer, localOffset + 28);
+      const start = localOffset + 30 + localNameLen + localExtraLen;
+      const compressed = buffer.subarray(start, start + compressedSize);
+      const data = method === 8 ? inflateRawSync(compressed) : Buffer.from(compressed);
+      entries.push({ name, data });
+    }
+    offset += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries.filter((entry) => entry.name.length > 0 && !entry.name.endsWith("/"));
 }
 
 function expandRepeating(xml: string, block: string, rows: Record<string, string>[]): string {
